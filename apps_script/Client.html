@@ -1,0 +1,301 @@
+<script>
+// Pure client-side helpers (no DOM access) so they can be unit-tested in Node.
+// Record shape from getRecords(): {f fish, w weight_g, l location, b bait, p player,
+// d catch_date, fs first_seen ms, ls last_seen ms, r best_rank}; the page adds g (region).
+
+const TZ_OFFSET_MS = 8 * 3600 * 1000; // Display everything in GMT+8.
+
+/*
+ * In-game map order and Chinese map names come from MapData.html (MAP_INFO, generated
+ * from rf4_地圖_中英.csv). Maps missing there sort after the listed ones, alphabetically.
+ */
+const MAP_LIST = typeof MAP_INFO !== 'undefined' ? MAP_INFO : [];
+const MAP_ORDER = MAP_LIST.map((m) => m.en);
+const MAP_INDEX = MAP_LIST.reduce((acc, m, i) => ((acc[m.en.toLowerCase()] = i), acc), {});
+const MAP_ZH = MAP_LIST.reduce((acc, m) => ((acc[m.en.toLowerCase()] = m.zh), acc), {});
+
+/** Display name of a map: Chinese for lang "zh" when known, otherwise the English name. */
+function mapName(name, lang) {
+  const zh = MAP_ZH[String(name).toLowerCase()];
+  return lang === 'zh' && zh ? zh : name;
+}
+
+/** Position of a map in MAP_ORDER; unknown maps get MAP_ORDER.length. */
+function mapIndex(name) {
+  const i = MAP_INDEX[String(name).toLowerCase()];
+  return i === undefined ? MAP_ORDER.length : i;
+}
+
+/** Comparator: in-game order first, then alphabetical for maps not in MAP_ORDER. */
+function compareMaps(a, b) {
+  return mapIndex(a) - mapIndex(b) || String(a).localeCompare(String(b));
+}
+
+/*
+ * Fish table from FishData.html ({English name: {zh, t, s}}), indexed case-insensitively:
+ * the CSV and the records page do not always agree on capitalisation ("Black Sea trout").
+ */
+const FISH_INDEX = typeof FISH_INFO !== 'undefined'
+  ? Object.keys(FISH_INFO).reduce((acc, k) => ((acc[k.toLowerCase()] = FISH_INFO[k]), acc), {})
+  : {};
+
+function fishInfo(name) {
+  const key = String(name).toLowerCase();
+  return Object.prototype.hasOwnProperty.call(FISH_INDEX, key) ? FISH_INDEX[key] : null;
+}
+
+/** Display name: Chinese for lang "zh" when known, otherwise the English name from the records page. */
+function fishName(name, lang) {
+  const info = fishInfo(name);
+  return lang === 'zh' && info && info.zh ? info.zh : name;
+}
+
+/** 2 = super (blue) trophy, 1 = trophy, 0 = below trophy, null = fish not in FISH_INFO. */
+function trophyLevel(name, weight) {
+  const info = fishInfo(name);
+  if (!info) return null;
+  return weight >= info.s ? 2 : weight >= info.t ? 1 : 0;
+}
+// A record counts as "on the board" if it was seen in the latest poll.
+const ON_BOARD_TOLERANCE_MS = 60 * 1000;
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/** epoch ms -> "MM-DD HH:mm" in GMT+8 */
+function fmtTime(ms) {
+  if (!ms) return '';
+  const d = new Date(ms + TZ_OFFSET_MS);
+  return `${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+}
+
+/** 39867 -> "39.867 kg", 587 -> "587 g" */
+function fmtWeight(g) {
+  if (g == null || isNaN(g)) return '';
+  return g >= 1000 ? (g / 1000).toFixed(3) + ' kg' : g + ' g';
+}
+
+/** Threshold weights without padding: 8000 -> "8 kg", 2500 -> "2.5 kg", 270 -> "270 g" */
+function fmtThreshold(g) {
+  if (g == null || isNaN(g)) return '';
+  return g >= 1000 ? +(g / 1000).toFixed(3) + ' kg' : g + ' g';
+}
+
+/** Duration -> "45m", "3h 20m", "2d 5h" */
+function fmtDuration(ms) {
+  if (ms == null || ms < 0) return '';
+  const min = Math.floor(ms / 60000);
+  if (min < 60) return min + 'm';
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h}h ${min % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+/** "2026-09-28T14:30" (datetime-local, read as GMT+8) -> epoch ms, or null. */
+function parseLocalInput(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(str || '');
+  if (!m) return null;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - TZ_OFFSET_MS;
+}
+
+/** "Nightcrawler; Red compost worm" -> ["Nightcrawler", "Red compost worm"] */
+function splitBaits(bait) {
+  return String(bait || '')
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function includesCI(haystack, needle) {
+  return !needle || String(haystack).toLowerCase().indexOf(needle.toLowerCase()) !== -1;
+}
+
+/** Wrap a value so matchText() treats it as an exact match. */
+function exact(value) {
+  return '"' + value + '"';
+}
+
+/**
+ * `"X"` (quoted) matches exactly, case-insensitive; anything else is a contains match.
+ * `parts` optionally lists sub-values that may match exactly (e.g. each bait of a double hook).
+ */
+function matchText(value, needle, parts) {
+  if (!needle) return true;
+  const m = /^"(.*)"$/.exec(needle);
+  if (!m) return includesCI(value, needle);
+  const target = m[1].toLowerCase();
+  return [value].concat(parts || []).some((v) => String(v).toLowerCase() === target);
+}
+
+/** Fish filter against both the English name and its Chinese name. */
+function matchFish(name, needle) {
+  const info = fishInfo(name);
+  return matchText(name, needle) || (!!info && !!info.zh && matchText(info.zh, needle));
+}
+
+/**
+ * ALL-regions view: every GL (world) record is also on its home region's board, so
+ * the GL copy is folded into the regional one: flag `gl`, GL rank in `glr`, and the
+ * earliest first_seen / latest last_seen of the two. A GL record with no regional
+ * twin (region not collected) is kept as region GL. Regional boards never share
+ * records with each other, so only GL needs folding.
+ */
+function foldGlobalDuplicates(records) {
+  const key = (r) => [r.f, r.w, r.l, r.b, r.p, r.d].join('|');
+  const earliest = (a, b) => (a == null ? b : b == null ? a : Math.min(a, b));
+  const out = records.filter((r) => r.g !== 'GL').map((r) => Object.assign({}, r));
+  const byKey = new Map(out.map((r) => [key(r), r]));
+  records
+    .filter((r) => r.g === 'GL')
+    .forEach((glRec) => {
+      const home = byKey.get(key(glRec));
+      if (!home) return out.push(Object.assign({}, glRec, { gl: true, glr: glRec.r }));
+      home.gl = true;
+      home.glr = glRec.r;
+      home.fs = earliest(home.fs, glRec.fs);
+      home.ls = Math.max(home.ls || 0, glRec.ls || 0) || null;
+    });
+  return out;
+}
+
+/**
+ * Trophy lookup table: every fish in FISH_INFO whose English or Chinese name matches
+ * `query` (same rules as the fish filter), sorted by the name shown in `lang`.
+ * Returns [{en, zh, t, s}].
+ */
+function trophyTable(query, lang) {
+  if (typeof FISH_INFO === 'undefined') return [];
+  const q = String(query || '').trim();
+  return Object.keys(FISH_INFO)
+    .filter((en) => matchFish(en, q))
+    .map((en) => ({ en: en, zh: FISH_INFO[en].zh, t: FISH_INFO[en].t, s: FISH_INFO[en].s }))
+    .sort((a, b) => fishName(a.en, lang).localeCompare(fishName(b.en, lang), 'zh-Hant'));
+}
+
+/**
+ * Whether a record was seen in the latest poll of its region.
+ * lastPoll is either one timestamp or a {region: timestamp} map (records carry their region in `g`).
+ */
+function isOnBoardAt(r, lastPoll) {
+  const lp = lastPoll != null && typeof lastPoll === 'object' ? lastPoll[r.g] : lastPoll;
+  return lp != null && r.ls >= lp - ON_BOARD_TOLERANCE_MS;
+}
+
+/**
+ * f: {fish, bait, player, location, from, to, onBoardOnly, regions, trophyOnly}; lastPoll as in isOnBoardAt.
+ * fish matches the English or Chinese name; trophyOnly keeps trophies and super trophies.
+ * regions: array of allowed region codes, or null for no region filter; 'GL' also admits
+ * folded records that were on the world board (r.gl).
+ * Text filters are case-insensitive "contains", or exact when quoted (see matchText); location is an exact match; from/to apply to first_seen.
+ */
+function filterRecords(records, f, lastPoll) {
+  return records.filter(
+    (r) =>
+      matchFish(r.f, f.fish) &&
+      (!f.trophyOnly || trophyLevel(r.f, r.w) >= 1) &&
+      matchText(r.b, f.bait, splitBaits(r.b)) &&
+      matchText(r.p, f.player) &&
+      (!f.regions || f.regions.indexOf(r.g) !== -1 || (r.gl && f.regions.indexOf('GL') !== -1)) &&
+      (!f.location || r.l === f.location) &&
+      (f.from == null || r.fs >= f.from) &&
+      (f.to == null || r.fs <= f.to) &&
+      (!f.onBoardOnly || isOnBoardAt(r, lastPoll))
+  );
+}
+
+const SORT_KEYS = {
+  region: (r) => r.g || '',
+  fish: (r, lang) => fishName(r.f, lang).toLowerCase(),
+  weight: (r) => r.w,
+  // Zero-padded map index keeps in-game order under plain string comparison.
+  location: (r) => String(mapIndex(r.l)).padStart(4, '0') + r.l.toLowerCase(),
+  bait: (r) => r.b.toLowerCase(),
+  player: (r) => r.p.toLowerCase(),
+  first_seen: (r) => r.fs || 0,
+  duration: (r) => (r.ls || 0) - (r.fs || 0),
+  rank: (r) => r.r,
+};
+
+/** lang only affects sorting by fish name (Chinese names sort by locale). */
+function sortRecords(records, key, desc, lang) {
+  const get = SORT_KEYS[key] || SORT_KEYS.first_seen;
+  const sign = desc ? -1 : 1;
+  return records.slice().sort((a, b) => {
+    const x = get(a, lang);
+    const y = get(b, lang);
+    if (typeof x === 'string' && typeof y === 'string') return sign * x.localeCompare(y, 'zh-Hant');
+    return x < y ? -sign : x > y ? sign : 0;
+  });
+}
+
+function countsToSortedList(map) {
+  return Array.from(map.entries())
+    .map(([name, count]) => ({ name: name, count: count }))
+    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1));
+}
+
+/**
+ * Per single bait (double-hook combos are split), which fish it caught and in which regions.
+ * Returns [{bait, count, maxWeight, fish: [{name, count}], regions: [{name, count}]}] sorted by count desc.
+ */
+function summarizeByBait(records) {
+  const groups = new Map();
+  records.forEach((r) => {
+    new Set(splitBaits(r.b)).forEach((bait) => {
+      let g = groups.get(bait);
+      if (!g) groups.set(bait, (g = { bait: bait, count: 0, maxWeight: 0, fish: new Map(), regions: new Map() }));
+      g.count++;
+      g.maxWeight = Math.max(g.maxWeight, r.w);
+      g.fish.set(r.f, (g.fish.get(r.f) || 0) + 1);
+      if (r.g) g.regions.set(r.g, (g.regions.get(r.g) || 0) + 1);
+      // Folded world-board records also count towards GL, without adding to the bait's total.
+      if (r.gl && r.g !== 'GL') g.regions.set('GL', (g.regions.get('GL') || 0) + 1);
+    });
+  });
+  return Array.from(groups.values())
+    .map((g) => ({
+      bait: g.bait,
+      count: g.count,
+      maxWeight: g.maxWeight,
+      fish: countsToSortedList(g.fish),
+      regions: countsToSortedList(g.regions),
+    }))
+    .sort((a, b) => b.count - a.count || (a.bait < b.bait ? -1 : 1));
+}
+
+/**
+ * Per fish: record count, heaviest weight, most used baits, and locations in map order.
+ * Returns [{fish, count, maxWeight, baits: [{name, count}], locations: [{name, count}]}].
+ */
+function summarizeByFish(records) {
+  const groups = new Map();
+  records.forEach((r) => {
+    let g = groups.get(r.f);
+    if (!g) groups.set(r.f, (g = { fish: r.f, count: 0, maxWeight: 0, baits: new Map(), locations: new Map() }));
+    g.count++;
+    g.maxWeight = Math.max(g.maxWeight, r.w);
+    new Set(splitBaits(r.b)).forEach((b) => g.baits.set(b, (g.baits.get(b) || 0) + 1));
+    g.locations.set(r.l, (g.locations.get(r.l) || 0) + 1);
+  });
+  return Array.from(groups.values())
+    .map((g) => ({
+      fish: g.fish,
+      count: g.count,
+      maxWeight: g.maxWeight,
+      baits: countsToSortedList(g.baits),
+      locations: countsToSortedList(g.locations).sort((a, b) => compareMaps(a.name, b.name)),
+    }))
+    .sort((a, b) => b.count - a.count || (a.fish < b.fish ? -1 : 1));
+}
+
+/** Escape text for innerHTML; player names and baits come from third parties. */
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+</script>

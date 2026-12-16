@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+credentials*.json
+client_secret*.json
+token*.json
+
+# clasp (Apps Script CLI): holds the script id and login tokens
+.clasp.json
+.clasprc.json
+
+# Editor / OS
+.vscode/
+.idea/
+.claude/
+*.swp
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+
+# Logs
+*.log

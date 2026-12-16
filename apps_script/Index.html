@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<script>
+  // Apply the saved theme before first paint to avoid a light/dark flash.
+  try {
+    const t = localStorage.getItem('rf4.theme');
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) { /* storage unavailable: follow the OS */ }
+</script>
+<style>
+  /* Theme: follows the OS by default; data-theme="light|dark" on <html> forces one. */
+  :root {
+    color-scheme: light;
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #6b7385; --border: #e2e5eb;
+    --accent: #2563eb; --accent-soft: #e8efff; --chip: #eef1f5; --good: #16a34a; --danger: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #12151b; --panel: #1b1f27; --text: #e6e9ef; --muted: #9aa3b5; --border: #2c323d;
+      --accent: #6b9bff; --accent-soft: #22304d; --chip: #262c37; --good: #4ade80; --danger: #f87171;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #12151b; --panel: #1b1f27; --text: #e6e9ef; --muted: #9aa3b5; --border: #2c323d;
+    --accent: #6b9bff; --accent-soft: #22304d; --chip: #262c37; --good: #4ade80; --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 16px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  h1 { font-size: 20px; margin: 0; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #status { color: var(--muted); font-size: 13px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .filters .actions { display: flex; align-items: flex-end; gap: 12px; grid-column: span 2; }
+  .filters .actions > * { white-space: nowrap; }
+  details.panel > summary { cursor: pointer; font-weight: 600; margin: -2px 0 10px; }
+  details.panel:not([open]) > summary { margin-bottom: -2px; }
+  #sort-mobile { display: none; }
+  .check { flex-direction: row !important; align-items: center; gap: 6px !important; color: var(--text) !important; font-size: 14px !important; }
+  input, select, button {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; min-width: 0;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 14px; color: var(--muted); }
+  .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .meta { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; background: var(--panel); }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  th { position: sticky; top: 0; background: var(--panel); font-size: 12px; color: var(--muted); white-space: nowrap; user-select: none; }
+  th[data-sort] { cursor: pointer; }
+  th[data-sort]:hover { color: var(--accent); }
+  th .arrow { font-size: 10px; }
+  td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.nowrap { white-space: nowrap; }
+  td.fishcol { min-width: 140px; }
+  td.baitcol { min-width: 160px; max-width: 260px; }
+  .link { color: var(--accent); cursor: pointer; }
+  .link:hover { text-decoration: underline; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 1px 8px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+  .chip:hover { background: var(--accent-soft); }
+  .chip b { font-weight: 600; margin-left: 3px; }
+  .tb { display: inline-block; min-width: 18px; padding: 0 4px; margin-right: 5px; border-radius: 4px;
+        font-size: 11px; line-height: 16px; font-weight: 700; text-align: center; vertical-align: 1px; color: #fff; }
+  .glb { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: 16px;
+         border: 1px solid var(--accent); color: var(--accent); vertical-align: 1px; }
+  .trophy-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+  .trophy-search input { flex: 1 1 260px; max-width: 420px; font-size: 15px; padding: 8px 10px; }
+  .tb.t1 { background: #946600; }
+  .tb.t2 { background: #2f6fde; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--good); margin-right: 5px; vertical-align: middle; }
+  .muted { color: var(--muted); }
+  .error { color: var(--danger); }
+  .more { margin-top: 10px; }
+  [hidden] { display: none !important; }
+  body:not(.all-regions) .col-region,
+  body:not(.all-regions) .only-all { display: none !important; }
+  .filters .regions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  .regions-label { font-size: 12px; color: var(--muted); margin-right: 4px; }
+  .filters .chk { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; font-size: 14px; color: var(--text); cursor: pointer; }
+  .linkbtn { border: none; background: none; padding: 0 2px; color: var(--accent); font-size: 13px; }
+  .spinner {
+    display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px;
+    border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2s; } }
+  #status.loading { color: var(--text); }
+  main { transition: opacity 0.15s; }
+  body.is-loading main { opacity: 0.45; }
+
+  /* Phones: tables become cards; sorting moves to a select because headers are hidden. */
+  @media (max-width: 640px) {
+    .wrap { padding: 12px; }
+    .filters .actions { grid-column: auto; }
+    #sort-mobile { display: inline-block; margin-left: 8px; }
+    .table-wrap { overflow: visible; }
+    table, tbody, tr, td { display: block; width: 100%; }
+    thead { display: none; }
+    tr { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    td { border: none; padding: 1px 0; text-align: left !important; white-space: normal !important; }
+    td[data-label]::before { content: attr(data-label) "　"; color: var(--muted); font-size: 12px; }
+    td.title { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+    td.title .w { display: inline !important; float: right; font-variant-numeric: tabular-nums; }
+    td.hide-sm { display: none; }
+    td.inl { display: inline-block; width: auto; margin-right: 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>RF4 週榜紀錄 <span class="muted" style="font-size:13px;font-weight:normal"><span id="region-label">GL</span> · records</span></h1>
+    <div class="bar">
+      <select id="region" aria-label="區域"></select>
+      <select id="week" aria-label="週別"></select>
+      <button id="reload">重新整理</button>
+      <button id="lang" type="button" title="魚種與地圖名稱語言"></button>
+      <button id="theme" type="button" title="切換主題"></button>
+      <span id="status">載入中…</span>
+    </div>
+  </header>
+
+  <details class="panel" id="filters-box" open>
+  <summary>篩選條件</summary>
+  <section class="filters">
+    <label>魚種<input id="f-fish" placeholder="中英文皆可，例如 carp 或 鯉（加 &quot;&quot; 為完全符合）"></label>
+    <label>魚餌<input id="f-bait" placeholder="例如 Natural Squid"></label>
+    <label>玩家<input id="f-player"></label>
+    <label>地點<select id="f-location"><option value="">全部</option></select></label>
+    <label>首次抓到（起，GMT+8）<input id="f-from" type="datetime-local"></label>
+    <label>首次抓到（迄，GMT+8）<input id="f-to" type="datetime-local"></label>
+    <div class="regions only-all" id="f-regions-box" role="group" aria-label="區域篩選"></div>
+    <div class="actions">
+      <label class="check"><input id="f-onboard" type="checkbox">只看目前在榜</label>
+      <label class="check"><input id="f-trophy" type="checkbox">只看 trophy（含藍冠）</label>
+      <button id="clear">清除篩選</button>
+    </div>
+  </section>
+  </details>
+
+  <nav class="tabs">
+    <button data-view="list" class="active">紀錄列表</button>
+    <button data-view="bait">魚餌統計</button>
+    <button data-view="fish">魚種統計</button>
+    <button data-view="trophy">冠軍重量</button>
+  </nav>
+
+  <main>
+    <div id="view-list">
+      <div class="meta"><span id="list-meta"></span>
+        <select id="sort-mobile" aria-label="排序">
+          <option value="first_seen:1">首次抓到（新→舊）</option>
+          <option value="weight:1">重量（大→小）</option>
+          <option value="duration:1">在榜時長（長→短）</option>
+          <option value="rank:0">最佳名次</option>
+          <option value="fish:0">魚種名稱</option>
+          <option value="location:0">地圖順序</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th data-sort="region" class="col-region">區域</th>
+            <th data-sort="fish">魚種</th>
+            <th data-sort="weight">重量</th>
+            <th data-sort="location">地點</th>
+            <th data-sort="bait">魚餌</th>
+            <th data-sort="player">玩家</th>
+            <th data-sort="first_seen">首次抓到</th>
+            <th data-sort="duration">在榜時長</th>
+            <th data-sort="rank">最佳名次</th>
+            <th>釣獲日期</th>
+          </tr></thead>
+          <tbody id="list-body"></tbody>
+        </table>
+      </div>
+      <button id="more" class="more" hidden>顯示更多</button>
+    </div>
+
+    <div id="view-bait" hidden>
+      <div class="meta" id="bait-meta">雙鉤組合會拆開分別計算。點魚餌、魚種或區域可跳到紀錄列表。</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>魚餌</th><th>次數</th><th>最大重量</th><th class="col-region">上榜區域</th><th>釣到的魚種</th></tr></thead>
+          <tbody id="bait-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="view-fish" hidden>
+      <div class="meta" id="fish-meta">點魚種或魚餌可跳到紀錄列表。</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>魚種</th><th>次數</th><th>最大重量</th><th>常用魚餌</th><th>地點</th></tr></thead>
+          <tbody id="fish-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="view-trophy" hidden>
+      <div class="trophy-search">
+        <input id="trophy-q" type="search" placeholder="輸入魚種（中英文皆可，加 &quot;&quot; 為完全符合）" aria-label="查詢魚種">
+        <span class="meta" id="trophy-meta"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>魚種</th><th>英文名稱</th><th><span class="tb t1">冠</span>trophy</th><th><span class="tb t2">藍</span>藍冠</th></tr></thead>
+          <tbody id="trophy-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+  // Filled in by doGet so the page can start loading data without a getRegions round trip.
+  const INITIAL_REGIONS = <?!= JSON.stringify(regions) ?>;
+</script>
+<?!= include('FishData'); ?>
+<?!= include('MapData'); ?>
+<?!= include('Client'); ?>
+<script>
+  const PAGE_SIZE = 200;
+  const REGION_NAMES = {
+    GL: '全球', RU: '俄羅斯', DE: '德國', US: '美國', FR: '法國', CN: '中國',
+    PL: '波蘭', KR: '韓國', JP: '日本', EN: '英語', ID: '印尼',
+  };
+  const REGION_STORAGE_KEY = 'rf4.region';
+  const state = {
+    region: 'GL', regions: [], week: null, records: [], lastPoll: null, loadToken: 0, lang: 'zh',
+    // Regions ticked in the ALL-mode region filter.
+    regionFilter: new Set(),
+    view: 'list', sortKey: 'first_seen', sortDesc: true, limit: PAGE_SIZE,
+  };
+  const $ = (id) => document.getElementById(id);
+  const FILTER_IDS = ['f-fish', 'f-bait', 'f-player', 'f-location', 'f-from', 'f-to', 'f-onboard', 'f-trophy'];
+
+  function setStatus(text, isError) {
+    $('status').textContent = text;
+    $('status').className = isError ? 'error' : '';
+    document.body.classList.remove('is-loading');
+  }
+
+  function currentFilter() {
+    return {
+      fish: $('f-fish').value.trim(),
+      bait: $('f-bait').value.trim(),
+      player: $('f-player').value.trim(),
+      location: $('f-location').value,
+      from: parseLocalInput($('f-from').value),
+      to: parseLocalInput($('f-to').value),
+      onBoardOnly: $('f-onboard').checked,
+      trophyOnly: $('f-trophy').checked,
+      regions: activeRegionFilter(),
+    };
+  }
+
+  /** Allowed regions for filterRecords, or null when the filter would not exclude anything. */
+  function activeRegionFilter() {
+    if (state.region !== ALL || state.regionFilter.size === state.regions.length) return null;
+    return Array.from(state.regionFilter);
+  }
+
+  function setRegionFilter(regions) {
+    state.regionFilter = new Set(regions);
+    renderRegionBox();
+  }
+
+  function renderRegionBox() {
+    $('f-regions-box').innerHTML =
+      '<span class="regions-label">區域</span>' +
+      state.regions.map((r) => `<label class="chk"><input type="checkbox" value="${esc(r)}"${state.regionFilter.has(r) ? ' checked' : ''}>${esc(r)}</label>`).join('') +
+      '<button type="button" class="linkbtn" data-regions="all">全選</button><button type="button" class="linkbtn" data-regions="none">全不選</button>';
+  }
+
+  // localStorage can be unavailable in sandboxed/private contexts; the region is just a convenience.
+  function savedRegion() {
+    try { return localStorage.getItem(REGION_STORAGE_KEY); } catch (e) { return null; }
+  }
+  function saveRegion(region) {
+    try { localStorage.setItem(REGION_STORAGE_KEY, region); } catch (e) { /* ignore */ }
+  }
+
+  function regionLabel(r) {
+    return REGION_NAMES[r] ? `${r} ${REGION_NAMES[r]}` : r;
+  }
+
+  const ALL = 'ALL';
+  const RECORDS_CACHE_MS = 5 * 60 * 1000;
+  // Client-side cache of getRecords results keyed "region|week", so switching back is instant.
+  const recordsCache = new Map();
+
+  function loadRegions() {
+    if (typeof INITIAL_REGIONS !== 'undefined' && Array.isArray(INITIAL_REGIONS)) return applyRegions(INITIAL_REGIONS);
+    setLoading('載入中…');
+    google.script.run
+      .withSuccessHandler(applyRegions)
+      .withFailureHandler((e) => setStatus('載入失敗：' + e.message, true))
+      .getRegions();
+  }
+
+  function applyRegions(regions) {
+    state.regions = regions;
+    setRegionFilter(regions);
+    $('region').innerHTML =
+      `<option value="${ALL}">全部區域</option>` +
+      regions.map((r) => `<option value="${esc(r)}">${esc(regionLabel(r))}</option>`).join('');
+    const saved = savedRegion();
+    const valid = saved === ALL || regions.indexOf(saved) !== -1;
+    selectRegion(valid ? saved : regions.indexOf('GL') !== -1 ? 'GL' : regions[0]);
+  }
+
+  function selectRegion(region) {
+    state.region = region;
+    $('region').value = region;
+    $('region-label').textContent = region === ALL ? '全部區域' : regionLabel(region);
+    document.body.classList.toggle('all-regions', region === ALL);
+    saveRegion(region);
+    loadWeeks();
+  }
+
+  function regionsFor(region) {
+    return region === ALL ? state.regions : [region];
+  }
+
+  function cachedRecords(region, week) {
+    const hit = recordsCache.get(region + '|' + week);
+    return hit && Date.now() - hit.at < RECORDS_CACHE_MS ? hit.res : null;
+  }
+
+  /**
+   * Weeks plus the records of the chosen week in one server call (getPageData). The page
+   * says which regions it already holds for the week it shows, so those are not resent.
+   */
+  function loadWeeks() {
+    setLoading('載入中…');
+    const region = state.region;
+    const token = ++state.loadToken;
+    const need = regionsFor(region).filter((r) => !state.week || !cachedRecords(r, state.week));
+    google.script.run
+      .withSuccessHandler((data) => {
+        if (token !== state.loadToken) return; // region changed while loading
+        const weeks = data.weeks || [];
+        $('week').innerHTML = weeks.map((w) => `<option value="${esc(w)}">${esc(w)} 週</option>`).join('');
+        if (weeks.length === 0) {
+          state.records = [];
+          state.lastPoll = null;
+          render();
+          return setStatus('此區域尚無資料');
+        }
+        const now = Date.now();
+        Object.keys(data.results || {}).forEach((r) => recordsCache.set(r + '|' + data.week, { at: now, res: data.results[r] }));
+        // getPageData already checked the server cache for the regions it did not return.
+        loadRecords(data.week, true);
+      })
+      .withFailureHandler((e) => {
+        if (token === state.loadToken) setStatus('載入失敗：' + e.message, true);
+      })
+      .getPageData(region, state.week, need);
+  }
+
+  /**
+   * Load one region, or every region in parallel for "ALL" (each google.script.run call
+   * is its own server execution, so they run concurrently). Regions already in the client
+   * cache are not requested. A token discards results from a load the user has already
+   * replaced by switching region or week.
+   */
+  function loadRecords(week, serverChecked) {
+    state.week = week;
+    $('week').value = week;
+    const token = ++state.loadToken;
+    const regions = regionsFor(state.region);
+    const results = {};
+    const failed = [];
+    let done = 0;
+    setLoading(regions.length > 1 ? `載入中 0/${regions.length}…` : '載入中…');
+
+    const onResult = (region, res) => {
+      if (token !== state.loadToken) return;
+      results[region] = res;
+      done++;
+      if (done < regions.length) return setLoading(`載入中 ${done}/${regions.length}…`);
+      finishLoad(regions, results, failed);
+    };
+    const fetchOne = (region) =>
+      google.script.run
+        .withSuccessHandler((res) => {
+          recordsCache.set(region + '|' + week, { at: Date.now(), res: res });
+          onResult(region, res);
+        })
+        .withFailureHandler(() => {
+          failed.push(region);
+          onResult(region, null);
+        })
+        .getRecords(week, region);
+
+    const hits = regions.filter((r) => cachedRecords(r, week));
+    const misses = regions.filter((r) => !cachedRecords(r, week));
+    hits.forEach((r) => onResult(r, cachedRecords(r, week)));
+    if (serverChecked || misses.length <= 1 || state.region !== ALL) return misses.forEach(fetchOne);
+
+    // Several regions: ask once for whatever the server has cached, then fetch the rest in parallel.
+    google.script.run
+      .withSuccessHandler((data) => {
+        if (token !== state.loadToken) return;
+        if (data.week !== week) return misses.forEach(fetchOne);
+        const now = Date.now();
+        Object.keys(data.results || {}).forEach((r) => {
+          if (misses.indexOf(r) === -1) return;
+          recordsCache.set(r + '|' + week, { at: now, res: data.results[r] });
+          onResult(r, data.results[r]);
+        });
+        misses.filter((r) => !(data.results || {})[r]).forEach(fetchOne);
+      })
+      .withFailureHandler(() => {
+        if (token === state.loadToken) misses.forEach(fetchOne);
+      })
+      .getPageData(ALL, week, misses);
+  }
+
+  function finishLoad(regions, results, failed) {
+    state.records = [];
+    state.lastPoll = {};
+    regions.forEach((region) => {
+      const res = results[region];
+      if (!res) return;
+      state.lastPoll[region] = res.lastPoll;
+      res.records.forEach((r) => state.records.push(Object.assign({ g: region }, r)));
+    });
+    // GL duplicates its home region's records; keep one row each in the ALL view.
+    if (state.region === ALL) state.records = foldGlobalDuplicates(state.records);
+    const latest = Math.max(0, ...Object.values(state.lastPoll).filter(Boolean));
+    fillLocations();
+    const failNote = failed.length ? ` · ${failed.join(', ')} 載入失敗` : '';
+    setStatus(`共 ${state.records.length} 筆 · 最後抓取 ${fmtTime(latest) || '—'}${failNote}`, failed.length > 0);
+    render();
+  }
+
+  function setLoading(text) {
+    $('status').innerHTML = `<span class="spinner" aria-hidden="true"></span>${esc(text)}`;
+    $('status').className = 'loading';
+    document.body.classList.add('is-loading');
+  }
+
+  function fillLocations() {
+    const sel = $('f-location');
+    const prev = sel.value;
+    const locs = Array.from(new Set(state.records.map((r) => r.l))).sort(compareMaps);
+    sel.innerHTML = '<option value="">全部</option>' + locs.map((l) => `<option value="${esc(l)}">${esc(mapName(l, state.lang))}</option>`).join('');
+    sel.value = locs.indexOf(prev) !== -1 ? prev : '';
+  }
+
+  function isOnBoard(r) {
+    return isOnBoardAt(r, state.lastPoll);
+  }
+
+  const TROPHY_LEGEND = '<span class="tb t1">冠</span>= trophy <span class="tb t2">藍</span>= 藍冠';
+
+  function displayFish(name) {
+    return fishName(name, state.lang);
+  }
+
+  /** Hover text with the other language's map name. */
+  function mapTitle(name) {
+    const shown = mapName(name, state.lang);
+    const other = shown === name ? mapName(name, 'zh') : name;
+    return other !== shown ? ` title="${esc(other)}"` : '';
+  }
+
+  /** Fish name link; data-fish always carries the English name so filters stay unambiguous. */
+  function fishLink(name) {
+    const shown = displayFish(name);
+    const other = shown === name ? fishName(name, 'zh') : name;
+    const title = other && other !== shown ? ` title="${esc(other)}"` : '';
+    return `<span class="link" data-fish="${esc(name)}"${title}>${esc(shown)}</span>`;
+  }
+
+  function worldBadge(r) {
+    if (!r.gl || r.g === 'GL') return '';
+    return `<span class="glb" title="也在全球榜（第 ${esc(r.glr)} 名）">全球</span>`;
+  }
+
+  function trophyBadge(r) {
+    const level = trophyLevel(r.f, r.w);
+    if (level === 2) return '<span class="tb t2" title="藍冠 (super trophy)">藍</span>';
+    if (level === 1) return '<span class="tb t1" title="trophy">冠</span>';
+    return '';
+  }
+
+  function render() {
+    const rows = filterRecords(state.records, currentFilter(), state.lastPoll);
+    if (state.view === 'trophy') return renderTrophy();
+    if (state.view === 'list') renderList(rows);
+    else if (state.view === 'bait') renderBait(rows);
+    else renderFish(rows);
+  }
+
+  function renderList(rows) {
+    const sorted = sortRecords(rows, state.sortKey, state.sortDesc, state.lang);
+    const shown = sorted.slice(0, state.limit);
+    $('list-meta').innerHTML = esc(`符合 ${rows.length} 筆` + (rows.length > shown.length ? `，顯示前 ${shown.length} 筆` : '')) + '　<span class="dot"></span>= 目前仍在榜上　' + TROPHY_LEGEND;
+    $('sort-mobile').value = `${state.sortKey}:${state.sortDesc ? 1 : 0}`;
+    $('list-body').innerHTML = shown.map((r) => `
+      <tr>
+        <td class="nowrap col-region" data-label="區域">${esc(r.g)}${worldBadge(r)}</td>
+        <td class="title fishcol">${isOnBoard(r) ? '<span class="dot" title="目前在榜"></span>' : ''}${fishLink(r.f)}<span class="w" style="display:none">${trophyBadge(r)}${esc(fmtWeight(r.w))}</span></td>
+        <td class="num hide-sm">${trophyBadge(r)}${esc(fmtWeight(r.w))}</td>
+        <td data-label="地點"${mapTitle(r.l)}>${esc(mapName(r.l, state.lang))}</td>
+        <td class="baitcol" data-label="魚餌"><span class="link" data-bait="${esc(r.b)}">${esc(r.b)}</span></td>
+        <td class="nowrap" data-label="玩家">${esc(r.p)}</td>
+        <td class="nowrap inl" data-label="首次抓到">${esc(fmtTime(r.fs))}</td>
+        <td class="num inl" data-label="在榜">${esc(fmtDuration(r.ls - r.fs))}</td>
+        <td class="num inl" data-label="名次"${r.gl && r.g !== 'GL' ? ` title="全球榜第 ${esc(r.glr)} 名"` : ''}>${esc(r.r)}</td>
+        <td class="nowrap inl" data-label="釣獲">${esc(r.d)}</td>
+      </tr>`).join('') || '<tr><td colspan="10" class="muted">沒有符合的紀錄</td></tr>';
+    $('more').hidden = rows.length <= shown.length;
+    document.querySelectorAll('th[data-sort]').forEach((th) => {
+      const active = th.dataset.sort === state.sortKey;
+      th.querySelector('.arrow')?.remove();
+      if (active) th.insertAdjacentHTML('beforeend', ` <span class="arrow">${state.sortDesc ? '▼' : '▲'}</span>`);
+    });
+  }
+
+  /** label maps a chip's value to its display text (e.g. fish -> Chinese name); data-* keeps the raw value. */
+  function chips(list, attr, max, label) {
+    const items = list.slice(0, max).map((x) =>
+      `<span class="chip" data-${attr}="${esc(x.name)}"${label ? ` title="${esc(x.name)}"` : ''}>${esc(label ? label(x.name) : x.name)}<b>${x.count}</b></span>`).join('');
+    const rest = list.length > max ? `<span class="muted">+${list.length - max}</span>` : '';
+    return `<div class="chips">${items}${rest}</div>`;
+  }
+
+  function renderBait(rows) {
+    const groups = summarizeByBait(rows);
+    $('bait-body').innerHTML = groups.map((g) => `
+      <tr>
+        <td class="title"><span class="link" data-bait="${esc(g.bait)}">${esc(g.bait)}</span></td>
+        <td class="num" data-label="次數">${g.count}</td>
+        <td class="num" data-label="最大重量">${esc(fmtWeight(g.maxWeight))}</td>
+        <td class="col-region" data-label="上榜區域">${chips(g.regions, 'region', 11)}</td>
+        <td>${chips(g.fish, 'fish', 12, displayFish)}</td>
+      </tr>`).join('') || '<tr><td colspan="5" class="muted">沒有符合的紀錄</td></tr>';
+  }
+
+  function renderFish(rows) {
+    const groups = summarizeByFish(rows);
+    $('fish-body').innerHTML = groups.map((g) => `
+      <tr>
+        <td class="nowrap title">${fishLink(g.fish)}</td>
+        <td class="num" data-label="次數">${g.count}</td>
+        <td class="num" data-label="最大重量">${esc(fmtWeight(g.maxWeight))}</td>
+        <td data-label="常用魚餌">${chips(g.baits, 'bait', 5)}</td>
+        <td data-label="地點">${chips(g.locations, 'location', 8, (l) => mapName(l, state.lang))}</td>
+      </tr>`).join('') || '<tr><td colspan="5" class="muted">沒有符合的紀錄</td></tr>';
+  }
+
+  /** Reference table from FishData; independent of the loaded week/region. */
+  function renderTrophy() {
+    const rows = trophyTable($('trophy-q').value, state.lang);
+    $('trophy-meta').textContent = `${rows.length} 種魚 · 點魚種可查看本週紀錄`;
+    $('trophy-body').innerHTML = rows.map((f) => `
+      <tr>
+        <td class="title">${fishLink(f.en)}</td>
+        <td data-label="英文">${esc(f.en)}</td>
+        <td class="num" data-label="trophy">${esc(fmtThreshold(f.t))}</td>
+        <td class="num" data-label="藍冠">${esc(fmtThreshold(f.s))}</td>
+      </tr>`).join('') || '<tr><td colspan="4" class="muted">找不到這種魚</td></tr>';
+  }
+
+  function switchView(view) {
+    state.view = view;
+    document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+    ['list', 'bait', 'fish', 'trophy'].forEach((v) => ($('view-' + v).hidden = v !== view));
+    // The trophy lookup is reference data; the record filters do not apply to it.
+    $('filters-box').hidden = view === 'trophy';
+    render();
+  }
+
+  // Clicking a fish / bait / location anywhere narrows the filter and jumps to the list.
+  document.addEventListener('click', (ev) => {
+    const bulk = ev.target.closest('[data-regions]');
+    if (bulk) {
+      setRegionFilter(bulk.dataset.regions === 'all' ? state.regions : []);
+      state.limit = PAGE_SIZE;
+      return render();
+    }
+    const el = ev.target.closest('[data-fish],[data-bait],[data-location],[data-region]');
+    if (!el) return;
+    if (el.dataset.region != null) setRegionFilter([el.dataset.region]);
+    // Clicks use exact matching so "Grass Carp" does not also pull in "Albino Grass Carp".
+    if (el.dataset.fish != null) $('f-fish').value = exact(el.dataset.fish);
+    if (el.dataset.bait != null) $('f-bait').value = exact(el.dataset.bait);
+    if (el.dataset.location != null) $('f-location').value = el.dataset.location;
+    const row = el.closest('tr');
+    const rowBait = row && row.querySelector('.link[data-bait]');
+    // A fish or region chip inside a bait row keeps that row's bait too.
+    if (el !== rowBait && rowBait && state.view === 'bait') $('f-bait').value = exact(rowBait.dataset.bait);
+    const rowFish = row && row.querySelector('.link[data-fish]');
+    if (el.dataset.fish == null && rowFish && state.view === 'fish') $('f-fish').value = exact(rowFish.dataset.fish);
+    state.limit = PAGE_SIZE;
+    switchView('list');
+  });
+
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
+  document.querySelectorAll('th[data-sort]').forEach((th) =>
+    th.addEventListener('click', () => {
+      const key = th.dataset.sort;
+      state.sortDesc = state.sortKey === key ? !state.sortDesc : ['weight', 'first_seen', 'duration'].indexOf(key) !== -1;
+      state.sortKey = key;
+      render();
+    })
+  );
+
+  let debounce;
+  FILTER_IDS.forEach((id) =>
+    $(id).addEventListener('input', () => {
+      clearTimeout(debounce);
+      debounce = setTimeout(() => { state.limit = PAGE_SIZE; render(); }, 200);
+    })
+  );
+  $('f-regions-box').addEventListener('change', (ev) => {
+    const box = ev.target;
+    if (box.checked) state.regionFilter.add(box.value);
+    else state.regionFilter.delete(box.value);
+    state.limit = PAGE_SIZE;
+    render();
+  });
+  $('clear').addEventListener('click', () => {
+    FILTER_IDS.forEach((id) => ($(id).type === 'checkbox' ? ($(id).checked = false) : ($(id).value = '')));
+    setRegionFilter(state.regions);
+    state.limit = PAGE_SIZE;
+    render();
+  });
+  $('sort-mobile').addEventListener('change', () => {
+    const [key, desc] = $('sort-mobile').value.split(':');
+    state.sortKey = key;
+    state.sortDesc = desc === '1';
+    render();
+  });
+  // Filters take most of a phone screen; start collapsed there.
+  if (window.matchMedia('(max-width: 640px)').matches) $('filters-box').open = false;
+  $('trophy-q').addEventListener('input', renderTrophy);
+  $('more').addEventListener('click', () => { state.limit += PAGE_SIZE; render(); });
+  $('week').addEventListener('change', () => loadRecords($('week').value));
+  // Fish name language; remembered per browser like the theme.
+  const LANG_LABELS = { zh: '中', en: 'EN' };
+  function applyLang(lang) {
+    state.lang = lang;
+    $('lang').textContent = LANG_LABELS[lang];
+    try { localStorage.setItem('rf4.lang', lang); } catch (e) { /* ignore */ }
+  }
+  $('lang').addEventListener('click', () => {
+    applyLang(state.lang === 'zh' ? 'en' : 'zh');
+    fillLocations(); // option labels are language-dependent
+    render();
+  });
+  applyLang((() => {
+    try { return localStorage.getItem('rf4.lang') === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; }
+  })());
+
+  // Theme cycles auto -> light -> dark; "auto" removes the attribute so CSS follows the OS.
+  const THEMES = ['auto', 'light', 'dark'];
+  const THEME_LABELS = { auto: '◐ 自動', light: '☀ 淺色', dark: '☾ 深色' };
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') || 'auto';
+  }
+  function applyTheme(theme) {
+    if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', theme);
+    $('theme').textContent = THEME_LABELS[theme];
+    try { localStorage.setItem('rf4.theme', theme); } catch (e) { /* ignore */ }
+  }
+  $('theme').addEventListener('click', () => applyTheme(THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length]));
+  $('theme').textContent = THEME_LABELS[currentTheme()];
+
+  $('region').addEventListener('change', () => selectRegion($('region').value));
+  $('reload').addEventListener('click', () => {
+    recordsCache.clear();
+    loadWeeks();
+  });
+
+  loadRegions();
+</script>
+</body>
+</html>
