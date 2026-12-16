@@ -243,6 +243,10 @@
     GL: '全球', RU: '俄羅斯', DE: '德國', US: '美國', FR: '法國', CN: '中國',
     PL: '波蘭', KR: '韓國', JP: '日本', EN: '英語', ID: '印尼',
   };
+  const REGION_NAMES_EN = {
+    GL: 'Global', RU: 'Russia', DE: 'Germany', US: 'United States', FR: 'France', CN: 'China',
+    PL: 'Poland', KR: 'Korea', JP: 'Japan', EN: 'English', ID: 'Indonesia',
+  };
   const REGION_STORAGE_KEY = 'rf4.region';
   const state = {
     region: 'GL', regions: [], week: null, records: [], lastPoll: null, loadToken: 0, lang: 'zh',
@@ -287,7 +291,7 @@
   function renderRegionBox() {
     $('f-regions-box').innerHTML =
       '<span class="regions-label">區域</span>' +
-      state.regions.map((r) => `<label class="chk"><input type="checkbox" value="${esc(r)}"${state.regionFilter.has(r) ? ' checked' : ''}>${esc(r)}</label>`).join('') +
+      state.regions.map((r) => `<label class="chk"><input type="checkbox" value="${esc(r)}"${state.regionFilter.has(r) ? ' checked' : ''}><span title="${esc(r)}">${esc(regionName(r))}</span></label>`).join('') +
       '<button type="button" class="linkbtn" data-regions="all">全選</button><button type="button" class="linkbtn" data-regions="none">全不選</button>';
   }
 
@@ -299,8 +303,25 @@
     try { localStorage.setItem(REGION_STORAGE_KEY, region); } catch (e) { /* ignore */ }
   }
 
+  /** Compact name for tables, chips and checkboxes: Chinese name, or the region code in English. */
+  function regionName(r) {
+    return (state.lang === 'zh' && REGION_NAMES[r]) || r;
+  }
+
+  /** Name for the region dropdown and page header, where the English view has room for a full name. */
   function regionLabel(r) {
-    return REGION_NAMES[r] ? `${r} ${REGION_NAMES[r]}` : r;
+    if (state.lang === 'zh') return regionName(r);
+    return REGION_NAMES_EN[r] ? `${r} ${REGION_NAMES_EN[r]}` : r;
+  }
+
+  /** (Re)draw everything that shows region names outside the tables; keeps the current selection. */
+  function renderRegionNames() {
+    $('region').innerHTML =
+      `<option value="${ALL}">全部區域</option>` +
+      state.regions.map((r) => `<option value="${esc(r)}">${esc(regionLabel(r))}</option>`).join('');
+    $('region').value = state.region;
+    $('region-label').textContent = state.region === ALL ? '全部區域' : regionLabel(state.region);
+    renderRegionBox();
   }
 
   const ALL = 'ALL';
@@ -320,9 +341,6 @@
   function applyRegions(regions) {
     state.regions = regions;
     setRegionFilter(regions);
-    $('region').innerHTML =
-      `<option value="${ALL}">全部區域</option>` +
-      regions.map((r) => `<option value="${esc(r)}">${esc(regionLabel(r))}</option>`).join('');
     const saved = savedRegion();
     const valid = saved === ALL || regions.indexOf(saved) !== -1;
     selectRegion(valid ? saved : regions.indexOf('GL') !== -1 ? 'GL' : regions[0]);
@@ -330,8 +348,7 @@
 
   function selectRegion(region) {
     state.region = region;
-    $('region').value = region;
-    $('region-label').textContent = region === ALL ? '全部區域' : regionLabel(region);
+    renderRegionNames();
     document.body.classList.toggle('all-regions', region === ALL);
     saveRegion(region);
     loadWeeks();
@@ -449,7 +466,7 @@
     if (state.region === ALL) state.records = foldGlobalDuplicates(state.records);
     const latest = Math.max(0, ...Object.values(state.lastPoll).filter(Boolean));
     fillLocations();
-    const failNote = failed.length ? ` · ${failed.join(', ')} 載入失敗` : '';
+    const failNote = failed.length ? ` · ${failed.map(regionName).join(', ')} 載入失敗` : '';
     setStatus(`共 ${state.records.length} 筆 · 最後抓取 ${fmtTime(latest) || '—'}${failNote}`, failed.length > 0);
     render();
   }
@@ -520,7 +537,7 @@
     $('sort-mobile').value = `${state.sortKey}:${state.sortDesc ? 1 : 0}`;
     $('list-body').innerHTML = shown.map((r) => `
       <tr>
-        <td class="nowrap col-region" data-label="區域">${esc(r.g)}${worldBadge(r)}</td>
+        <td class="nowrap col-region" data-label="區域"><span title="${esc(r.g)}">${esc(regionName(r.g))}</span>${worldBadge(r)}</td>
         <td class="title fishcol">${isOnBoard(r) ? '<span class="dot" title="目前在榜"></span>' : ''}${fishLink(r.f)}<span class="w" style="display:none">${trophyBadge(r)}${esc(fmtWeight(r.w))}</span></td>
         <td class="num hide-sm">${trophyBadge(r)}${esc(fmtWeight(r.w))}</td>
         <td data-label="地點"${mapTitle(r.l)}>${esc(mapName(r.l, state.lang))}</td>
@@ -554,7 +571,7 @@
         <td class="title"><span class="link" data-bait="${esc(g.bait)}">${esc(g.bait)}</span></td>
         <td class="num" data-label="次數">${g.count}</td>
         <td class="num" data-label="最大重量">${esc(fmtWeight(g.maxWeight))}</td>
-        <td class="col-region" data-label="上榜區域">${chips(g.regions, 'region', 11)}</td>
+        <td class="col-region" data-label="上榜區域">${chips(g.regions, 'region', 11, regionName)}</td>
         <td>${chips(g.fish, 'fish', 12, displayFish)}</td>
       </tr>`).join('') || '<tr><td colspan="5" class="muted">沒有符合的紀錄</td></tr>';
   }
@@ -668,6 +685,7 @@
   }
   $('lang').addEventListener('click', () => {
     applyLang(state.lang === 'zh' ? 'en' : 'zh');
+    renderRegionNames();
     fillLocations(); // option labels are language-dependent
     render();
   });

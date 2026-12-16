@@ -184,7 +184,7 @@ test('ALL loads every region in parallel and merges with a region tag', () => {
   for (const r of REGIONS) assert.match(page.list(), new RegExp('player-' + r));
   assert.match(page.status(), /共 11 筆/);
   assert.ok(page.body.classList.contains('all-regions'));
-  assert.match(page.list(), /col-region" data-label="區域">RU</);
+  assert.match(page.list(), /col-region" data-label="區域"><span title="RU">俄羅斯</);
 });
 
 test('ALL shows progress and a spinner while regions arrive', () => {
@@ -239,7 +239,7 @@ test('a failing region in ALL is reported while the rest are shown', () => {
   }), { storage: { 'rf4.region': 'ALL' } });
   page.flush();
   assert.match(page.status(), /共 10 筆/);
-  assert.match(page.status(), /JP 載入失敗/);
+  assert.match(page.status(), /日本 載入失敗/);
   assert.match(page.list(), /player-RU/);
 });
 
@@ -323,7 +323,7 @@ test('none / all buttons', () => {
 test('bait stats show regions; clicking a region chip filters to that region and bait', () => {
   const page = allLoaded();
   page.tab('bait');
-  assert.match(page.els['bait-body'].innerHTML, /data-region="RU">RU<b>1<\/b>/);
+  assert.match(page.els['bait-body'].innerHTML, /data-region="RU" title="RU">俄羅斯<b>1<\/b>/);
   page.clickData({ region: 'RU' }, { rowBait: 'Spoon' });
   assert.equal(page.value('f-bait'), '"Spoon"');
   assert.match(page.list(), /player-RU/);
@@ -453,7 +453,7 @@ test('ALL view shows a world-board record once, on its home region, with a 全�
   page.flush();
   const rows = page.list().split('<tr>').slice(1);
   assert.equal(rows.length, 1);
-  assert.match(rows[0], /data-label="區域">CN<span class="glb" title="也在全球榜（第 3 名）">全球<\/span>/);
+  assert.match(rows[0], /data-label="區域"><span title="CN">中國<\/span><span class="glb" title="也在全球榜（第 3 名）">全球<\/span>/);
   assert.match(page.status(), /共 1 筆/);
 });
 
@@ -499,4 +499,31 @@ test('trophy tab shows a not-found row', () => {
   page.els['trophy-q'].value = 'zzzz';
   page.els['trophy-q'].listeners.input();
   assert.match(page.els['trophy-body'].innerHTML, /找不到這種魚/);
+});
+
+test('region names follow the language toggle everywhere and keep selection and filter', () => {
+  const page = allLoaded();
+  const { els } = page;
+  page.toggleRegion('CN', false);
+  assert.match(els.region.innerHTML, /<option value="RU">俄羅斯<\/option>/);
+  assert.match(els['f-regions-box'].innerHTML, /value="RU" checked><span title="RU">俄羅斯</);
+  assert.match(page.list(), /<span title="RU">俄羅斯<\/span>/);
+
+  page.click('lang');
+  assert.match(els.region.innerHTML, /<option value="RU">RU Russia<\/option>/);
+  assert.match(els['f-regions-box'].innerHTML, /value="RU" checked><span title="RU">RU</);
+  assert.match(els['f-regions-box'].innerHTML, /value="CN"><span/); // still unticked
+  assert.match(page.list(), /<span title="RU">RU<\/span>/);
+  assert.equal(page.value('region'), 'ALL');
+  page.tab('bait');
+  assert.match(els['bait-body'].innerHTML, /data-region="RU" title="RU">RU<b>/);
+});
+
+test('the header region name follows the saved language and the toggle', () => {
+  const page = boot(server(), { storage: { 'rf4.region': 'JP', 'rf4.lang': 'en' } });
+  page.flush();
+  assert.equal(page.els['region-label'].textContent, 'JP Japan');
+  page.click('lang');
+  assert.equal(page.els['region-label'].textContent, '日本');
+  assert.equal(page.value('region'), 'JP');
 });
